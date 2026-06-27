@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Ikan - Makan Ikan Lain</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            font-family: Arial, sans-serif;
+        }
+
+        .container {
+            text-align: center;
+        }
+
+        h1 {
+            color: #fff;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        .stats {
+            color: #fff;
+            margin-bottom: 10px;
+            font-size: 18px;
+            background: rgba(0,0,0,0.3);
+            padding: 10px 20px;
+            border-radius: 5px;
+            display: flex;
+            gap: 30px;
+            justify-content: center;
+        }
+
+        canvas {
+            border: 3px solid #fff;
+            display: block;
+            margin: 0 auto;
+            box-shadow: 0 0 20px rgba(0,0,0,0.3);
+            cursor: none;
+            border-radius: 5px;
+        }
+
+        .instructions {
+            color: #fff;
+            margin-top: 15px;
+            background: rgba(0,0,0,0.3);
+            padding: 15px;
+            border-radius: 5px;
+            max-width: 800px;
+        }
+
+        .instructions h3 {
+            margin-bottom: 10px;
+        }
+
+        .instructions p {
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        .game-over {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.9);
+            color: #fff;
+            padding: 40px;
+            border-radius: 10px;
+            text-align: center;
+            z-index: 1000;
+            border: 3px solid #FFD700;
+        }
+
+        .game-over h2 {
+            font-size: 36px;
+            margin-bottom: 20px;
+            color: #FFD700;
+        }
+
+        .game-over p {
+            font-size: 24px;
+            margin: 10px 0;
+        }
+
+        .game-over button {
+            background: #FFD700;
+            color: #000;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 20px;
+            font-weight: bold;
+        }
+
+        .game-over button:hover {
+            background: #FFA500;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>sinting fish</h1>
+        <div class="stats">
+            <div>Level: <span id="levelDisplay">1</span></div>
+            <div>Ukuran: <span id="sizeDisplay">1</span></div>
+            <div>Skor: <span id="scoreDisplay">0</span></div>
+            <div>Dimakan: <span id="eatenDisplay">0</span></div>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        <div class="instructions">
+            <h3>Cara Bermain:</h3>
+            <p>🖱️ Gerakkan mouse untuk menggerakkan ikan Anda | 🎯 Makan ikan yang lebih kecil untuk tumbuh | ⚠️ Hindari ikan yang lebih besar | Level lanjut menghadirkan hiu dan akhirnya megalodon</p>
+        </div>
+    </div>
+
+    <div class="game-over" id="gameOverScreen">
+        <h2>GAME OVER!</h2>
+        <p>Skor Akhir: <span id="finalScore">0</span></p>
+        <p>Ikan yang dimakan: <span id="finalEaten">0</span></p>
+        <p>Ukuran Akhir: <span id="finalSize">1</span></p>
+        <button onclick="location.reload()">Bermain Lagi</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', () => {
+            resizeCanvas();
+            initDecorations();
+        });
+
+        // Audio support
+        let audioContext = null;
+        function ensureAudioContext() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function playTone(freq, duration = 0.12, type = 'sine', volume = 0.12) {
+            if (!audioContext) return;
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            oscillator.type = type;
+            oscillator.frequency.value = freq;
+            gainNode.gain.value = volume;
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            oscillator.start();
+            oscillator.stop(audioContext.currentTime + duration);
+        }
+
+        function playEatSound() {
+            playTone(880, 0.08, 'triangle', 0.15);
+            setTimeout(() => playTone(660, 0.1, 'triangle', 0.12), 70);
+        }
+
+        function playGameOverSound() {
+            playTone(220, 0.35, 'sawtooth', 0.18);
+            setTimeout(() => playTone(160, 0.3, 'sawtooth', 0.16), 120);
+        }
+
+        // Game Variables
+        let playerFish = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            size: 15,
+            baseSpeed: 4,
+            slowUntil: 0,
+            targetX: canvas.width / 2,
+            targetY: canvas.height / 2,
+            angle: 0
+        };
+
+        let otherFish = [];
+        let trashItems = [];
+        let score = 0;
+        let eaten = 0;
+        let level = 1;
+        let gameRunning = true;
+        let coralData = [];
+        let seaweedData = [];
+
+        // Initialize other fish
+        function initFish() {
+            otherFish = [];
+            for (let i = 0; i < 30; i++) {
+                otherFish.push(createFish());
+            }
+        }
+
+        function initDecorations() {
+            coralData = [];
+            seaweedData = [];
+
+            const coralCount = Math.floor(canvas.width / 200);
+            for (let i = 0; i < coralCount; i++) {
+                coralData.push({
+                    x: (i * canvas.width / coralCount) + 30 + Math.random() * 80,
+                    baseY: canvas.height - 100
+                });
+            }
+
+            const seaweedCount = Math.floor(canvas.width / 150);
+            for (let i = 0; i < seaweedCount; i++) {
+                seaweedData.push({
+                    x: (i * canvas.width / seaweedCount) + 40 + Math.random() * 60,
+                    height: 150 + Math.random() * 100
+                });
+            }
+        }
+
+        function getRandomColor() {
+            const colors = ['#FF6B6B', '#6BCF7F', '#4D96FF', '#C06C84', '#F38181', '#AA96DA'];
+            return colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        function determineLevel() {
+            return Math.min(10, Math.floor(eaten / 10) + 1);
+        }
+
+        function updateLevel() {
+            const newLevel = determineLevel();
+            if (newLevel !== level) {
+                level = newLevel;
+                document.getElementById('levelDisplay').textContent = level === 10 ? 'FINAL' : level;
+                spawnLevelEnemies();
+                spawnTrash();
+            }
+        }
+
+        function createFish(typeOverride) {
+            let type = typeOverride || 'normal';
+            let size, speedScale, color;
+
+            if (!typeOverride) {
+                const typeRoll = Math.random();
+                if (level <= 2) {
+                    if (typeRoll < 0.35) type = 'weak';
+                    else if (typeRoll < 0.85) type = 'normal';
+                    else type = 'predator';
+                } else if (level <= 4) {
+                    if (typeRoll < 0.25) type = 'weak';
+                    else if (typeRoll < 0.65) type = 'normal';
+                    else if (typeRoll < 0.9) type = 'predator';
+                    else type = 'shark';
+                } else if (level <= 7) {
+                    if (typeRoll < 0.2) type = 'weak';
+                    else if (typeRoll < 0.5) type = 'normal';
+                    else if (typeRoll < 0.8) type = 'predator';
+                    else type = 'shark';
+                } else if (level < 10) {
+                    if (typeRoll < 0.15) type = 'weak';
+                    else if (typeRoll < 0.4) type = 'normal';
+                    else if (typeRoll < 0.7) type = 'predator';
+                    else type = 'shark';
+                } else {
+                    type = 'megalodon';
+                }
+            }
+
+            if (type === 'weak') {
+                size = Math.random() * 5 + 5;
+                speedScale = 2.7 + level * 0.1;
+                color = '#FFD93D';
+            } else if (type === 'normal') {
+                size = Math.random() * 8 + 7 + level * 0.3;
+                speedScale = 1.8 + level * 0.05;
+                color = getRandomColor();
+            } else if (type === 'predator') {
+                size = Math.random() * 8 + 13 + level * 0.4;
+                speedScale = 1.15 + level * 0.03;
+                color = '#8B0000';
+            } else if (type === 'shark') {
+                size = Math.random() * 8 + 20 + level * 0.5;
+                speedScale = 1.3 + level * 0.04;
+                color = '#3a3a3a';
+            } else if (type === 'megalodon') {
+                // Approximate megalodon size to about 4cm on screen
+                size = 140;
+                speedScale = 0.9;
+                color = '#1a1a1a';
+            }
+
+            return {
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: size,
+                speedX: (Math.random() - 0.5) * speedScale,
+                speedY: (Math.random() - 0.5) * speedScale,
+                color: color,
+                angle: 0,
+                type: type
+            };
+        }
+
+        function spawnLevelEnemies() {
+            const extraSharks = Math.max(0, level - 2);
+            for (let i = 0; i < extraSharks; i++) {
+                otherFish.push(createFish('shark'));
+            }
+            if (level === 10) {
+                const existingMega = otherFish.find(f => f.type === 'megalodon');
+                if (!existingMega) {
+                    otherFish.push(createFish('megalodon'));
+                }
+
+                // Add a big boss fish that is larger than megalodon but not full-screen
+                const existingBoss = otherFish.find(f => f.type === 'finalboss');
+                if (!existingBoss) {
+                    otherFish.push({
+                        x: canvas.width * 0.75,
+                        y: canvas.height * 0.5,
+                        size: 220,
+                        speedX: 0,
+                        speedY: 0,
+                        color: '#2C2C2C',
+                        angle: 0,
+                        type: 'finalboss'
+                    });
+                }
+            }
+        }
+
+        function spawnTrash() {
+            trashItems = [];
+            const trashCount = Math.min(8, Math.floor(level / 2) + 2);
+            for (let i = 0; i < trashCount; i++) {
+                const type = Math.random() < 0.5 ? 'bottle' : 'bag';
+                trashItems.push({
+                    x: 60 + Math.random() * (canvas.width - 120),
+                    y: 100 + Math.random() * (canvas.height - 220),
+                    size: type === 'bottle' ? 24 : 38,
+                    type: type,
+                    penalty: type === 'bottle' ? 3000 : 7000
+                });
+            }
+        }
+
+        // Draw fish
+        function drawFish(fish, isPlayer = false) {
+            ctx.save();
+            ctx.translate(fish.x, fish.y);
+            ctx.rotate(fish.angle);
+
+            if (!isPlayer) {
+                if (fish.type === 'weak') {
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, fish.size * 0.9, fish.size * 0.75, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.5, -fish.size * 0.2, fish.size * 0.25, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.5, -fish.size * 0.2, fish.size * 0.1, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size * 0.8, 0);
+                    ctx.lineTo(-fish.size * 1.3, -fish.size * 0.3);
+                    ctx.lineTo(-fish.size * 1.3, fish.size * 0.3);
+                    ctx.closePath();
+                    ctx.fill();
+                } else if (fish.type === 'predator') {
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, fish.size * 1.1, fish.size * 0.7, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#4B0000';
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size * 0.1, -fish.size * 0.7);
+                    ctx.lineTo(fish.size * 0.2, -fish.size * 1.3);
+                    ctx.lineTo(fish.size * 0.5, -fish.size * 0.7);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.5, -fish.size * 0.2, fish.size * 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.5, -fish.size * 0.2, fish.size * 0.15, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#4B0000';
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size * 1.1, -fish.size * 0.2);
+                    ctx.lineTo(-fish.size * 1.8, -fish.size * 0.4);
+                    ctx.lineTo(-fish.size * 1.8, fish.size * 0.4);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    for (let t = 0; t < 3; t++) {
+                        ctx.beginPath();
+                        ctx.moveTo(fish.size * 0.35 + t * 0.15 * fish.size, fish.size * 0.1);
+                        ctx.lineTo(fish.size * 0.35 + t * 0.15 * fish.size + fish.size * 0.05, fish.size * 0.18);
+                        ctx.lineTo(fish.size * 0.35 + t * 0.15 * fish.size + fish.size * 0.1, fish.size * 0.1);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                } else if (fish.type === 'shark') {
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, fish.size * 1.25, fish.size * 0.7, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#2f2f2f';
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size * 0.2, -fish.size * 0.7);
+                    ctx.lineTo(fish.size * 0.3, -fish.size * 1.4);
+                    ctx.lineTo(fish.size * 0.8, -fish.size * 0.7);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.45, -fish.size * 0.25, fish.size * 0.32, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.45, -fish.size * 0.25, fish.size * 0.16, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#ffffff';
+                    for (let t = 0; t < 4; t++) {
+                        ctx.beginPath();
+                        ctx.moveTo(-fish.size * 0.9 + t * fish.size * 0.15, fish.size * 0.15);
+                        ctx.lineTo(-fish.size * 0.85 + t * fish.size * 0.15, fish.size * 0.25);
+                        ctx.lineTo(-fish.size * 0.8 + t * fish.size * 0.15, fish.size * 0.15);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                } else if (fish.type === 'megalodon') {
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, fish.size * 1.5, fish.size * 0.9, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#111';
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size * 0.3, -fish.size * 0.9);
+                    ctx.lineTo(fish.size * 0.4, -fish.size * 1.7);
+                    ctx.lineTo(fish.size * 1.1, -fish.size * 0.9);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.6, -fish.size * 0.25, fish.size * 0.4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.6, -fish.size * 0.25, fish.size * 0.2, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    for (let t = 0; t < 5; t++) {
+                        ctx.beginPath();
+                        ctx.moveTo(-fish.size * 1.05 + t * fish.size * 0.25, fish.size * 0.25);
+                        ctx.lineTo(-fish.size * 0.95 + t * fish.size * 0.25, fish.size * 0.45);
+                        ctx.lineTo(-fish.size * 0.85 + t * fish.size * 0.25, fish.size * 0.25);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                } else if (fish.type === 'finalboss') {
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, fish.size * 1.4, fish.size * 0.85, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#222';
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size * 0.25, -fish.size * 0.75);
+                    ctx.lineTo(fish.size * 0.4, -fish.size * 1.8);
+                    ctx.lineTo(fish.size * 1.2, -fish.size * 0.75);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.55, -fish.size * 0.3, fish.size * 0.45, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.55, -fish.size * 0.3, fish.size * 0.22, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    for (let t = 0; t < 6; t++) {
+                        ctx.beginPath();
+                        ctx.moveTo(-fish.size * 1.1 + t * fish.size * 0.18, fish.size * 0.27);
+                        ctx.lineTo(-fish.size * 1.0 + t * fish.size * 0.18, fish.size * 0.48);
+                        ctx.lineTo(-fish.size * 0.9 + t * fish.size * 0.18, fish.size * 0.27);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                } else {
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, fish.size, fish.size * 0.7, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.6, -fish.size * 0.3, fish.size * 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath();
+                    ctx.arc(fish.size * 0.6, -fish.size * 0.3, fish.size * 0.15, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = fish.color;
+                    ctx.beginPath();
+                    ctx.moveTo(-fish.size, 0);
+                    ctx.lineTo(-fish.size * 1.5, -fish.size * 0.5);
+                    ctx.lineTo(-fish.size * 1.5, fish.size * 0.5);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+            } else {
+                ctx.fillStyle = '#FF1744';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, fish.size, fish.size * 0.7, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(fish.size * 0.6, -fish.size * 0.3, fish.size * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(fish.size * 0.6, -fish.size * 0.3, fish.size * 0.15, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#FF1744';
+                ctx.beginPath();
+                ctx.moveTo(-fish.size, 0);
+                ctx.lineTo(-fish.size * 1.5, -fish.size * 0.5);
+                ctx.lineTo(-fish.size * 1.5, fish.size * 0.5);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        // Update mouse position
+        document.addEventListener('mousemove', (e) => {
+            ensureAudioContext();
+            const rect = canvas.getBoundingClientRect();
+            playerFish.targetX = e.clientX - rect.left;
+            playerFish.targetY = e.clientY - rect.top;
+        });
+        document.addEventListener('mousedown', () => {
+            ensureAudioContext();
+        });
+
+        // Update player position
+        function updatePlayer() {
+            const dx = playerFish.targetX - playerFish.x;
+            const dy = playerFish.targetY - playerFish.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            const currentSpeed = Date.now() < playerFish.slowUntil ? playerFish.baseSpeed * 0.35 : playerFish.baseSpeed;
+
+            if (distance > 0) {
+                // Hitung sudut untuk menghadap ke arah mouse
+                playerFish.angle = Math.atan2(dy, dx);
+                
+                playerFish.x += (dx / distance) * currentSpeed;
+                playerFish.y += (dy / distance) * currentSpeed;
+            }
+
+            // Keep in bounds
+            playerFish.x = Math.max(playerFish.size, Math.min(canvas.width - playerFish.size, playerFish.x));
+            playerFish.y = Math.max(playerFish.size, Math.min(canvas.height - playerFish.size, playerFish.y));
+        }
+
+        // Update other fish
+        function updateOtherFish() {
+            otherFish.forEach(fish => {
+                if (fish.type === 'shark' || fish.type === 'megalodon') {
+                    const dx = playerFish.x - fish.x;
+                    const dy = playerFish.y - fish.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    const chaseRange = fish.type === 'megalodon' ? 1000 : 300;
+
+                    if (dist < chaseRange) {
+                        fish.speedX += (dx / dist) * 0.02;
+                        fish.speedY += (dy / dist) * 0.02;
+                    }
+                }
+
+                fish.x += fish.speedX;
+                fish.y += fish.speedY;
+
+                // Hitung sudut berdasarkan arah gerakan
+                if (fish.speedX !== 0 || fish.speedY !== 0) {
+                    fish.angle = Math.atan2(fish.speedY, fish.speedX);
+                }
+
+                // Bounce off walls
+                if (fish.x - fish.size < 0 || fish.x + fish.size > canvas.width) {
+                    fish.speedX *= -1;
+                }
+                if (fish.y - fish.size < 0 || fish.y + fish.size > canvas.height) {
+                    fish.speedY *= -1;
+                }
+
+                // Keep in bounds
+                fish.x = Math.max(fish.size, Math.min(canvas.width - fish.size, fish.x));
+                fish.y = Math.max(fish.size, Math.min(canvas.height - fish.size, fish.y));
+            });
+        }
+
+        // Check collisions
+        function checkCollisions() {
+            for (let t = trashItems.length - 1; t >= 0; t--) {
+                const trash = trashItems[t];
+                const dx = playerFish.x - trash.x;
+                const dy = playerFish.y - trash.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                if (distance < playerFish.size + trash.size / 2) {
+                    playerFish.slowUntil = Date.now() + trash.penalty;
+                    trashItems.splice(t, 1);
+                }
+            }
+
+            for (let i = otherFish.length - 1; i >= 0; i--) {
+                const fish = otherFish[i];
+                const dx = playerFish.x - fish.x;
+                const dy = playerFish.y - fish.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                    // Player eats fish
+                if (distance < playerFish.size + fish.size) {
+                    if (playerFish.size > fish.size) {
+                        otherFish.splice(i, 1);
+                        score += Math.round(fish.size);
+                        eaten++;
+                        playerFish.size += 0.5;
+                        playEatSound();
+                        updateLevel();
+                    } else if (fish.size > playerFish.size * 1.8) {
+                        // Game Over
+                        gameRunning = false;
+                        playGameOverSound();
+                        endGame();
+                    }
+                }
+            }
+
+            // Spawn new fish
+            if (otherFish.length < 30) {
+                otherFish.push(createFish());
+            }
+        }
+
+        // Update stats
+        function updateStats() {
+            document.getElementById('sizeDisplay').textContent = Math.round(playerFish.size);
+            document.getElementById('scoreDisplay').textContent = score;
+            document.getElementById('eatenDisplay').textContent = eaten;
+        }
+
+        // End game
+        function endGame() {
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('finalEaten').textContent = eaten;
+            document.getElementById('finalSize').textContent = Math.round(playerFish.size);
+            document.getElementById('gameOverScreen').style.display = 'block';
+        }
+
+        // Draw underwater background
+        function drawBackground() {
+            // Sky gradient (upper part)
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#1a5c7a');
+            gradient.addColorStop(0.5, '#2a7a8a');
+            gradient.addColorStop(1, '#3d5a4d');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Sand at bottom
+            ctx.fillStyle = '#c9a877';
+            ctx.fillRect(0, canvas.height - 80, canvas.width, 80);
+
+            // Draw rocks/seabed
+            ctx.fillStyle = '#8b7355';
+            for (let i = 0; i < canvas.width; i += 150) {
+                ctx.beginPath();
+                ctx.ellipse(i + 50, canvas.height - 40, 60, 20, 0.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Draw coral
+            drawCoral();
+
+            // Draw seaweed
+            drawSeaweed();
+
+            // Draw trash
+            drawTrash();
+        }
+
+        // Draw coral
+        function drawCoral() {
+            ctx.fillStyle = '#FF6B9D';
+            coralData.forEach(coral => {
+                for (let j = 0; j < 3; j++) {
+                    ctx.beginPath();
+                    ctx.ellipse(coral.x + j * 15 - 15, coral.baseY - j * 30, 12, 20 - j * 5, 0.3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+        }
+
+        // Draw seaweed
+        function drawSeaweed() {
+            ctx.strokeStyle = '#2d7a3d';
+            ctx.lineWidth = 6;
+            seaweedData.forEach(weed => {
+                ctx.beginPath();
+                ctx.moveTo(weed.x, canvas.height - 80);
+                for (let j = 0; j < weed.height; j += 12) {
+                    const wave = Math.sin(j / 30) * 15;
+                    ctx.lineTo(weed.x + wave, canvas.height - 80 - j);
+                }
+                ctx.stroke();
+                
+                // Add a thicker stem with slight curve
+                ctx.strokeStyle = '#25612d';
+                ctx.lineWidth = 8;
+                ctx.beginPath();
+                ctx.moveTo(weed.x, canvas.height - 80);
+                for (let j = 0; j < weed.height; j += 15) {
+                    const wave = Math.sin(j / 28) * 8;
+                    ctx.lineTo(weed.x + wave, canvas.height - 80 - j);
+                }
+                ctx.stroke();
+                ctx.strokeStyle = '#2d7a3d';
+                ctx.lineWidth = 6;
+            });
+        }
+
+        // Draw trash
+        function drawTrash() {
+            trashItems.forEach(trash => {
+                ctx.save();
+                ctx.translate(trash.x, trash.y);
+                if (trash.type === 'bottle') {
+                    ctx.fillStyle = '#88c1ff';
+                    ctx.fillRect(-trash.size / 3, -trash.size, trash.size / 1.5, trash.size);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(-trash.size / 5, -trash.size * 0.9, trash.size / 2.5, trash.size * 0.4);
+                } else {
+                    ctx.fillStyle = '#444444';
+                    ctx.beginPath();
+                    ctx.moveTo(-trash.size / 2, 0);
+                    ctx.lineTo(trash.size / 2, 0);
+                    ctx.lineTo(trash.size / 2, -trash.size * 0.9);
+                    ctx.bezierCurveTo(trash.size * 0.4, -trash.size * 1.1, trash.size * 0.1, -trash.size * 1.2, -trash.size * 0.1, -trash.size * 0.95);
+                    ctx.lineTo(-trash.size * 0.3, -trash.size * 1.1);
+                    ctx.bezierCurveTo(-trash.size * 0.45, -trash.size * 1.3, -trash.size * 0.6, -trash.size * 1.2, -trash.size / 2, 0);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+                ctx.restore();
+            });
+        }
+
+        // Main game loop
+        function gameLoop() {
+            if (!gameRunning) {
+                return;
+            }
+
+            // Draw background
+            drawBackground();
+
+            // Update
+            updatePlayer();
+            updateOtherFish();
+            checkCollisions();
+            updateStats();
+
+            // Draw
+            otherFish.forEach(fish => drawFish(fish, false));
+            drawFish(playerFish, true);
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start game
+        initFish();
+        initDecorations();
+        gameLoop();
+    </script>
+</body>
+</html>
